@@ -387,7 +387,8 @@
       { label: '&#128737; 60-sec storm-ready quiz', value: 'storm quiz' },
       { label: '&#128260; 60-sec replacement quiz', value: 'replacement quiz' },
       { label: '&#129534; 60-sec insurance-claim quiz', value: 'insurance quiz' },
-      { label: '&#128167; 60-sec gutter quiz', value: 'gutter quiz' }
+      { label: '&#128167; 60-sec gutter quiz', value: 'gutter quiz' },
+      { label: '&#129699; 60-sec leak quiz', value: 'leak quiz' }
     ];
   }
 
@@ -1030,6 +1031,79 @@
     ]);
   }
 
+  /* ---------- 60-sec leak quiz (fleet seventh-quiz port, 2026-12-02) ----------
+     Adapted to roofing's own state machine (S.mode='leak', leakStep,
+     finishLeakQuiz) — not another niche's step.flow pattern.
+     HONESTY (hard rule): Cole NEVER invents prices, outcomes, availability, or
+     guarantees — the quiz promises a personalized leak plan plus a free
+     inspection and an exact written quote AT THE VISIT, plus what to have
+     ready for the visit, never fabricated specifics. */
+  var LEAK_SPOTS = ['Ceiling stain', 'Wall stain', 'Attic drip', 'Not sure yet'];
+  var LEAK_SEVERITIES = ['Slow drip', 'Steady leak', 'Heavy / storm-driven', 'Just a stain, no active drip'];
+
+  function startLeakQuiz() {
+    S.mode = 'leak'; S.step = 0; S.leak = {};
+    return say('The <b>60-second leak quiz!</b> &#129699;<br><br>' +
+      'Two quick questions and I&rsquo;ll build your <b>leak profile</b> &mdash; then I&rsquo;ll put together a <b>personalized leak plan</b> for your home, plus what to have ready for your visit. No spam, no guesswork.<br><br>' +
+      '<b>First: where&rsquo;s the leak showing up?</b>',
+      LEAK_SPOTS.map(function (c) { return { label: c }; }));
+  }
+
+  function leakStep(text) {
+    var t = text.trim();
+    if (S.step === 0) {
+      S.leak.spot = canonChoice(t, LEAK_SPOTS); S.step = 1;
+      return say('Got it &mdash; <b>' + escapeHtml(S.leak.spot) + '</b>. &#129699;<br><br><b>How bad is it</b> right now?',
+        LEAK_SEVERITIES.map(function (x) { return { label: x }; }));
+    }
+    if (S.step === 1) {
+      S.leak.severity = canonChoice(t, LEAK_SEVERITIES); S.step = 2;
+      return say('Noted &mdash; <b>' + escapeHtml(S.leak.severity) + '</b> it is. &#129699;<br><br><b>What&rsquo;s your name</b> for the leak profile?');
+    }
+    if (S.step === 2) {
+      if (t.length < 2 || t.length > 40) {
+        return say('And your <b>name</b> for the leak profile?');
+      }
+      S.leak.name = t; S.step = 3;
+      return say('Thanks, ' + escapeHtml(cap(t.split(' ')[0])) + '! And the best <b>number</b> to send your leak plan to?');
+    }
+    if (S.step === 3) {
+      var digits = t.replace(/\D/g, '');
+      if (digits.length < 7) {
+        return say('Hmm, that doesn\'t look like a complete number &mdash; mind double-checking it? <i>(digits only is fine)</i>');
+      }
+      S.leak.phone = t;
+      return finishLeakQuiz();
+    }
+  }
+
+  function finishLeakQuiz() {
+    var q = S.leak;
+    saveLead({
+      name: q.name,
+      phone: q.phone,
+      topic: 'Leak quiz — qualified lead',
+      details: 'Spot ' + q.spot + ' · Severity ' + q.severity,
+      source: 'leak quiz'
+    });
+    S.mode = 'idle'; S.step = 0; S.leak = {};
+    return sayMany([
+      { html: '<b>&#9989; Quiz complete!</b> &#129699;<br><br>Here&rsquo;s your leak profile:' },
+      {
+        dash: [
+          ['Spot', q.spot],
+          ['Severity', q.severity]
+        ]
+      },
+      {
+        html: 'I&rsquo;ll put together your <b>personalized leak plan</b> built around where the leak is showing and how bad it is and send it to your number, plus what to have ready for the visit (photos of the stain or drip and where it shows up, if you have them handy), so the visit is all signal, no guesswork. ' +
+          'Your <b>free inspection</b> produces an <b>exact written quote</b> before any work starts &mdash; <b>no surprise bills</b>, ever. ' +
+          'That&rsquo;s the whole point &mdash; <b>every visitor becomes an inspection</b>, not a job lost to the roofer down the street. Anything else I can help with?',
+        chips: defaultChips()
+      }
+    ]);
+  }
+
   /* ---------- main router ---------- */
   function route(text) {
     var t = text.toLowerCase().trim();
@@ -1042,10 +1116,19 @@
     if (S.mode === 'replace') return replaceStep(text);
     if (S.mode === 'insurance') return insuranceStep(text);
     if (S.mode === 'gutter') return gutterStep(text);
+    if (S.mode === 'leak') return leakStep(text);
     if (S.mode === 'review' && S.step === 1) return reviewStep(text);
 
     if (has(t, 'book', 'schedul', 'appoint', 'sign me up', 'slot', 'i need an inspection', 'need an inspection', 'get a quote', 'need a quote', 'want a quote', 'get an estimate', 'check my roof', 'look at my roof', 'free inspection')) return startBooking();
     if (has(t, 'after hour', 'after-hour', 'closed', 'late night', 'midnight', '11:42')) return startAfterHours();
+    /* 60-sec leak quiz: trigger FIRST among quiz triggers — the chip value
+       'leak quiz' contains 'leak', so the repair branch ('repair', 'fix',
+       'leak', ..., 'gutter') would otherwise hijack it into repairHtml, and
+       it contains 'quiz', so the roof quiz's word-start 'quiz' match would
+       hijack it too (the word-start 'buy' prefix bug class caught on
+       real-estate, 2026-10-20). Bare 'leak'/'leaking' alone do NOT match the
+       phrase 'leak quiz', so the repair branch stays intact. */
+    if (has(t, 'leak quiz')) return startLeakQuiz();
     /* 60-sec gutter quiz: trigger FIRST among quiz triggers — the chip value
        'gutter quiz' contains 'gutter', so the repair branch ('repair', 'fix',
        'leak', ..., 'gutter') would otherwise hijack it into repairHtml, and
