@@ -388,7 +388,8 @@
       { label: '&#128260; 60-sec replacement quiz', value: 'replacement quiz' },
       { label: '&#129534; 60-sec insurance-claim quiz', value: 'insurance quiz' },
       { label: '&#128167; 60-sec gutter quiz', value: 'gutter quiz' },
-      { label: '&#129699; 60-sec leak quiz', value: 'leak quiz' }
+      { label: '&#129699; 60-sec leak quiz', value: 'leak quiz' },
+      { label: '&#127780; 60-sec ventilation quiz', value: 'ventilation quiz' }
     ];
   }
 
@@ -1104,6 +1105,79 @@
     ]);
   }
 
+  /* ---------- 60-sec ventilation quiz (fleet eighth-quiz port, 2026-12-07) ----------
+     Adapted to roofing's own state machine (S.mode='ventilation', ventStep,
+     finishVentQuiz) — not another niche's step.flow pattern.
+     HONESTY (hard rule): Cole NEVER invents prices, outcomes, availability, or
+     guarantees — the quiz promises a personalized ventilation plan plus a free
+     inspection and an exact written quote AT THE VISIT, plus what to have
+     ready for the visit, never fabricated specifics. */
+  var VENT_CONCERNS = ['Hot attic in summer', 'Ice dams in winter', 'Moisture / musty smell', 'High energy bills'];
+  var VENT_AGES = ['Under 5 years', '5–15 years', '15+ years', 'Not sure'];
+
+  function startVentQuiz() {
+    S.mode = 'ventilation'; S.step = 0; S.ventilation = {};
+    return say('The <b>60-second ventilation quiz!</b> &#127780;<br><br>' +
+      'Two quick questions and I&rsquo;ll build your <b>ventilation profile</b> &mdash; then I&rsquo;ll put together a <b>personalized ventilation plan</b> for your home, plus what to have ready for your visit. No spam, no guesswork.<br><br>' +
+      '<b>First: what&rsquo;s the ventilation concern?</b>',
+      VENT_CONCERNS.map(function (c) { return { label: c }; }));
+  }
+
+  function ventStep(text) {
+    var t = text.trim();
+    if (S.step === 0) {
+      S.ventilation.concern = canonChoice(t, VENT_CONCERNS); S.step = 1;
+      return say('Got it &mdash; <b>' + escapeHtml(S.ventilation.concern) + '</b>. &#127780;<br><br><b>How old is the roof</b> we&rsquo;d be ventilating?',
+        VENT_AGES.map(function (x) { return { label: x }; }));
+    }
+    if (S.step === 1) {
+      S.ventilation.age = canonChoice(t, VENT_AGES); S.step = 2;
+      return say('Noted &mdash; <b>' + escapeHtml(S.ventilation.age) + '</b> it is. &#127780;<br><br><b>What&rsquo;s your name</b> for the ventilation profile?');
+    }
+    if (S.step === 2) {
+      if (t.length < 2 || t.length > 40) {
+        return say('And your <b>name</b> for the ventilation profile?');
+      }
+      S.ventilation.name = t; S.step = 3;
+      return say('Thanks, ' + escapeHtml(cap(t.split(' ')[0])) + '! And the best <b>number</b> to send your ventilation plan to?');
+    }
+    if (S.step === 3) {
+      var digits = t.replace(/\D/g, '');
+      if (digits.length < 7) {
+        return say('Hmm, that doesn\'t look like a complete number &mdash; mind double-checking it? <i>(digits only is fine)</i>');
+      }
+      S.ventilation.phone = t;
+      return finishVentQuiz();
+    }
+  }
+
+  function finishVentQuiz() {
+    var q = S.ventilation;
+    saveLead({
+      name: q.name,
+      phone: q.phone,
+      topic: 'Ventilation quiz — qualified lead',
+      details: 'Concern ' + q.concern + ' · Roof age ' + q.age,
+      source: 'ventilation quiz'
+    });
+    S.mode = 'idle'; S.step = 0; S.ventilation = {};
+    return sayMany([
+      { html: '<b>&#9989; Quiz complete!</b> &#127780;<br><br>Here&rsquo;s your ventilation profile:' },
+      {
+        dash: [
+          ['Concern', q.concern],
+          ['Roof age', q.age]
+        ]
+      },
+      {
+        html: 'I&rsquo;ll put together your <b>personalized ventilation plan</b> built around your concern and your roof&rsquo;s age and send it to your number, plus what to have ready for the visit (photos of any stains, ice dams, or attic moisture and your roof&rsquo;s approximate age, if you have them handy), so the visit is all signal, no guesswork. ' +
+          'Your <b>free inspection</b> produces an <b>exact written quote</b> before any work starts &mdash; <b>no surprise bills</b>, ever. ' +
+          'That&rsquo;s the whole point &mdash; <b>every visitor becomes an inspection</b>, not a job lost to the roofer down the street. Anything else I can help with?',
+        chips: defaultChips()
+      }
+    ]);
+  }
+
   /* ---------- main router ---------- */
   function route(text) {
     var t = text.toLowerCase().trim();
@@ -1117,10 +1191,20 @@
     if (S.mode === 'insurance') return insuranceStep(text);
     if (S.mode === 'gutter') return gutterStep(text);
     if (S.mode === 'leak') return leakStep(text);
+    if (S.mode === 'ventilation') return ventStep(text);
     if (S.mode === 'review' && S.step === 1) return reviewStep(text);
 
     if (has(t, 'book', 'schedul', 'appoint', 'sign me up', 'slot', 'i need an inspection', 'need an inspection', 'get a quote', 'need a quote', 'want a quote', 'get an estimate', 'check my roof', 'look at my roof', 'free inspection')) return startBooking();
     if (has(t, 'after hour', 'after-hour', 'closed', 'late night', 'midnight', '11:42')) return startAfterHours();
+    /* 60-sec ventilation quiz: trigger FIRST among quiz triggers — the chip value
+       'ventilation quiz' contains 'quiz', so the roof quiz's word-start 'quiz'
+       match would otherwise hijack it (the word-start 'buy' prefix bug class
+       caught on real-estate, 2026-10-20). Audited 2026-12-07: NO earlier branch
+       matches 'ventilation quiz' (no booking, after-hours, or info keyword hits
+       it), so placement ahead of the leak-quiz trigger alone is sufficient. Bare
+       'ventilation'/'attic ventilation' alone do NOT match the phrase
+       'ventilation quiz', so they fall through to the graceful fallback. */
+    if (has(t, 'ventilation quiz')) return startVentQuiz();
     /* 60-sec leak quiz: trigger FIRST among quiz triggers — the chip value
        'leak quiz' contains 'leak', so the repair branch ('repair', 'fix',
        'leak', ..., 'gutter') would otherwise hijack it into repairHtml, and
